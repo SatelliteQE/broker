@@ -23,6 +23,7 @@ import logging
 
 from broker import exceptions, helpers
 from broker.hosts import Host
+from broker.logging import redacting_filter
 from broker.providers import PROVIDER_ACTIONS, PROVIDERS, _provider_imports
 from broker.settings import clone_global_settings
 
@@ -57,7 +58,11 @@ class Broker:
     def __init__(self, broker_settings=None, **kwargs):
         self._settings = broker_settings or clone_global_settings()
         if broker_settings:
-            logger.debug(f"Using local settings object: {self._settings.to_dict()}")
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug(
+                    "Using local settings object: %s",
+                    redacting_filter.redact_sensitive(self._settings.to_dict()),
+                )
         else:
             logger.debug("Using global settings.")
         kwargs = helpers.resolve_file_args(kwargs)
@@ -183,6 +188,27 @@ class Broker:
     def _checkin(self, host):
         logger.info(f"Checking in {host.hostname or host.name}")
         host.close()
+
+        # Check if this is a read-only host (synced from hypervisor, not broker-managed)
+        if getattr(host, "_read_only", False):
+            logger.warning(
+                f"Host {host.name} is read-only (not managed by Broker). "
+                "Removing from inventory without destroying VM."
+            )
+            # Import at function level to avoid circular import
+            from rich.console import Console
+
+            from broker.settings import settings
+
+            console = Console(no_color=settings.less_colors)
+            console.print(
+                f"[yellow]Warning:[/yellow] Host {host.name} is read-only (not managed by Broker). "
+                "Removing from inventory without destroying VM."
+            )
+            # Skip release() but still return host for inventory removal
+            return host
+
+        # Normal broker-managed host - perform full release
         try:
             host.release()
         except Exception as err:
@@ -310,7 +336,7 @@ class Broker:
             additional_arg
         )
         curr_inventory = [
-            hostname if (hostname := host.get("hostname")) else host.get("name")
+            host.get("name") or host.get("hostname")
             for host in helpers.load_inventory(filter=f'@inv._broker_provider == "{provider}"')
         ]
         helpers.update_inventory(add=prov_inventory, remove=curr_inventory)

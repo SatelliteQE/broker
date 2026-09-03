@@ -79,9 +79,11 @@ def update_inventory(add=None, remove=None):
                 if host["hostname"] in remove or host.get("name") in remove:
                     # iterate through new hosts and update with old host data if it would nullify
                     for new_host in add:
-                        if host["hostname"] == new_host["hostname"] or host.get(
-                            "name"
-                        ) == new_host.get("name"):
+                        if (host.get("name") and host["name"] == new_host.get("name")) or (
+                            host.get("hostname")
+                            and host["hostname"] == new_host.get("hostname")
+                            and host.get("port", 22) == new_host.get("port", 22)
+                        ):
                             # update missing data in the new_host with the old_host data
                             # new_host values take precedence over old host data
                             new_host.update(merge_dicts(host, new_host))
@@ -154,6 +156,16 @@ def _resolve_inv_field(field, host_dict, **extras):
     if result is not None and field.endswith("_time"):
         return format_host_time_value(result)
     return result or "Unknown"
+
+
+@_special_inventory_field("$ssh_endpoint")
+def get_ssh_endpoint(host_dict, **_):
+    """Display an SSH endpoint without changing the host's DNS name."""
+    hostname = host_dict.get("hostname")
+    port = host_dict.get("port")
+    if hostname and port not in (None, 22):
+        return f"[{hostname}]:{port}" if ":" in hostname else f"{hostname}:{port}"
+    return hostname or "Unknown"
 
 
 @_special_inventory_field("$action")

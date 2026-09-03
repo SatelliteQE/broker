@@ -1,7 +1,35 @@
 """Test file for broker.commands module helpers."""
 
+from unittest.mock import Mock
+
 import pytest
-from broker.commands import _handle_ambiguous_names
+from click.testing import CliRunner
+
+from broker.commands import _handle_ambiguous_names, cli
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [("shared.example", None), ("unique.example", 2), ("vm-b", 1), ("0", 0)],
+)
+def test_checkin_resolves_inventory_entry(monkeypatch, target, expected):
+    inventory = [
+        {"hostname": "shared.example", "name": "vm-a", "port": 25200},
+        {"hostname": "shared.example", "name": "vm-b", "port": 25201},
+        {"hostname": "unique.example", "name": "vm-c", "port": 25200},
+    ]
+    broker = Mock()
+    monkeypatch.setattr("broker.commands.Broker", broker)
+    monkeypatch.setattr("broker.commands.helpers.load_inventory", lambda **_: inventory)
+    result = CliRunner().invoke(cli, ["checkin", target])
+    if expected is None:
+        assert result.exit_code != 0
+        broker.assert_not_called()
+    else:
+        assert result.exit_code == 0, result.output
+        broker.return_value.reconstruct_host.assert_called_once_with(inventory[expected])
+        broker.assert_called_with(hosts=[broker.return_value.reconstruct_host.return_value])
+        broker.return_value.checkin.assert_called_once_with(sequential=False)
 
 
 @pytest.mark.parametrize("selection", [["--all"], ["0", "1"], ["good.example.com", "bad.example.com"]])

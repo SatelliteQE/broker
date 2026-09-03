@@ -5,7 +5,6 @@ This module provides logging setup that supports two distinct modes:
 2. Library Mode: No handler configuration (consumers handle their own logging)
 """
 
-import copy
 from enum import IntEnum
 import logging
 import os
@@ -55,25 +54,40 @@ class RedactingFilter(logging.Filter):
 
     def redact_sensitive(self, data):
         """Recursively redact sensitive data."""
-        if isinstance(data, list | tuple):
-            data_copy = [self.redact_sensitive(item) for item in data]
-        elif isinstance(data, dict):
-            data_copy = copy.deepcopy(data)
-            for k, v in data_copy.items():
-                if isinstance(v, dict | list):
-                    data_copy[k] = self.redact_sensitive(v)
-                elif k in self._sensitive and v:
-                    data_copy[k] = "******"
-        else:
-            data_copy = data
-        return data_copy
+        if isinstance(data, dict):
+            return {
+                key: "******"
+                if str(key).lower() in self._sensitive and value is not None
+                else self.redact_sensitive(value)
+                for key, value in data.items()
+            }
+        if isinstance(data, list):
+            return [self.redact_sensitive(item) for item in data]
+        if isinstance(data, tuple):
+            return tuple(self.redact_sensitive(item) for item in data)
+        return data
 
 
 # Register custom TRACE level
 logging.addLevelName(LOG_LEVEL.TRACE, "TRACE")
 
 # Sensitive fields to redact
-_SENSITIVE_FIELDS = ["password", "pword", "token", "host_password"]
+redacting_filter = RedactingFilter(
+    {
+        "password",
+        "pword",
+        "token",
+        "host_password",
+        "default_password",
+        "foreman_password",
+        "api_key",
+        "api_token",
+        "access_token",
+        "refresh_token",
+        "client_secret",
+        "auth_override",
+    }
+)
 
 
 def resolve_log_level(level):
@@ -155,9 +169,6 @@ def setup_logging(
     # Set root logger to lowest level so handlers can filter
     root_logger.setLevel(min(console_log_level.value, file_log_level.value))
 
-    # Add redacting filter to root logger
-    root_logger.addFilter(RedactingFilter(_SENSITIVE_FIELDS))
-
     # Skip handler setup if level is "silent"
     if console_level != "silent":
         # Console handler with rich formatting
@@ -178,6 +189,7 @@ def setup_logging(
             console_format = "%(message)s"
 
         console_handler.setFormatter(logging.Formatter(console_format, datefmt="%d%b %H:%M:%S"))
+        console_handler.addFilter(redacting_filter)
         root_logger.addHandler(console_handler)
 
     # Text file handler (always created unless file_level is "silent")
@@ -211,6 +223,7 @@ def setup_logging(
                 datefmt="%d%b %H:%M:%S",
             )
         )
+        text_file_handler.addFilter(redacting_filter)
         root_logger.addHandler(text_file_handler)
 
         # JSON file handler (additional, if structured logging is enabled)
@@ -233,6 +246,7 @@ def setup_logging(
                     datefmt="%d%b %H:%M:%S",
                 )
             )
+            json_file_handler.addFilter(redacting_filter)
             root_logger.addHandler(json_file_handler)
 
 

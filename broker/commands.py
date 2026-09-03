@@ -322,11 +322,17 @@ populate_providers(providers)
 def checkin(hosts, background, all_, sequential, filter):
     """Checkin or "remove" a host or series of hosts.
 
-    COMMAND: broker checkin <hostname>|<local id>|--all
+    COMMAND: broker checkin <hostname>|<host name>|<local id>|--all
     """
+    inventory = helpers.load_inventory(filter=filter)
+    if not all_:
+        for hostname in hosts:
+            if sum(host.get("hostname") == hostname for host in inventory) > 1:
+                raise exceptions.UserError(
+                    f"Hostname {hostname!r} matches multiple hosts; use a host name or inventory ID"
+                )
     if background:
         helpers.fork_broker()
-    inventory = helpers.load_inventory(filter=filter)
     to_remove = []
     unmatched = set(hosts)  # Track unmatched hosts
 
