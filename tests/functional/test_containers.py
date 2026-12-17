@@ -22,7 +22,10 @@ def skip_if_not_configured():
 def checkin_containers():
     """Checkin all containers checkout out by the tests."""
     yield
-    CliRunner().invoke(cli, ["checkin", "--all", "--filter", "_broker_provider<Container"])
+    result = CliRunner().invoke(
+        cli, ["checkin", "--all", "--filter", '@inv._broker_provider == "Container"']
+    )
+    assert result.exit_code == 0, result.output
 
 
 # ----- CLI Scenario Tests -----

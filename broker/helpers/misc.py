@@ -278,7 +278,7 @@ def format_host_time_value(value):
     return " ".join(parts) if parts else f"{ts}s"
 
 
-def dictlist_to_table(dict_list, title=None, _id=False, headers=True):
+def dictlist_to_table(dict_list, title=None, _id=False, headers=True, row_ids=None):
     """Convert a list of dictionaries to a rich table."""
     # I like pretty colors, so let's cycle through them
     column_colors = ["cyan", "magenta", "green", "yellow", "blue", "red"]
@@ -295,7 +295,7 @@ def dictlist_to_table(dict_list, title=None, _id=False, headers=True):
             curr_color = 0
     # add the rows
     for id_num, data_dict in enumerate(dict_list):
-        row = [str(id_num)] if _id else []
+        row = [str(row_ids[id_num] if row_ids is not None else id_num)] if _id else []
         row.extend([str(value) for value in data_dict.values()])
         table.add_row(*row)
     if not headers:

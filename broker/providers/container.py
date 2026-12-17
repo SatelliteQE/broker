@@ -313,7 +313,7 @@ class Container(Provider):
             rich_console.print(image_table)
             return images
 
-    def get_inventory(self, name_prefix):
+    def get_inventory(self, name_prefix=None):
         """Get all containers that have a matching name prefix."""
         name_prefix = name_prefix or self._name_prefix
         containers = [cont for cont in self.runtime.containers if cont.name.startswith(name_prefix)]

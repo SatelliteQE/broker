@@ -29,7 +29,10 @@ def temp_inventory():
         inventory_path.write_text("[]")
     backup_path = inventory_path.rename(f"{inventory_path.absolute()}.bak")
     yield
-    CliRunner().invoke(cli, ["checkin", "--all", "--filter", "_broker_provider<AnsibleTower"])
+    result = CliRunner().invoke(
+        cli, ["checkin", "--all", "--filter", '@inv._broker_provider == "AnsibleTower"']
+    )
+    assert result.exit_code == 0, result.output
     inventory_path.unlink()
     backup_path.rename(inventory_path)
 

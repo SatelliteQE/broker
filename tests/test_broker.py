@@ -125,6 +125,7 @@ def test_broker_checkin_n_sync_empty_hostname(broker_settings):
     inventory = helpers.load_inventory(filter='@inv._broker_provider == "TestProvider"')
     assert len(inventory) == 1  # This assertion should now reliably pass
     inventory[0]["hostname"] = None
+    inventory[0]["name"] = "test.host.example.com"
     # remove the host from the inventory
     helpers.update_inventory(remove="test.host.example.com")
     # add the host back with no hostname

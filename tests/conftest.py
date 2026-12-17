@@ -37,10 +37,24 @@ def broker_data_dir():
 
 
 @pytest.fixture(scope="session", autouse=True)
-def set_broker_dir(broker_data_dir):
-    """Set the Broker directory to the test data directory"""
-    settings.BROKER_DIRECTORY = broker_data_dir
-    settings.inventory_path = broker_data_dir / "inventory.yaml"
+def set_broker_dir(broker_data_dir, tmp_path_factory):
+    """Keep a session inventory for functional tests and their cleanup."""
+    import importlib
+
+    current = importlib.import_module("broker.settings")
+    current.BROKER_DIRECTORY = Path(os.environ.get("BROKER_DIRECTORY", broker_data_dir))
+    current.inventory_path = tmp_path_factory.mktemp("session-inventory") / "inventory.yaml"
+
+
+@pytest.fixture(autouse=True)
+def isolated_inventory(tmp_path, monkeypatch, set_broker_dir, request):
+    """Give unit tests independent inventories without hiding functional checkouts."""
+    import importlib
+
+    if Path(__file__).parent / "functional" in request.node.path.parents:
+        return
+    current = importlib.import_module("broker.settings")
+    monkeypatch.setattr(current, "inventory_path", tmp_path / "inventory.yaml")
 
 
 @pytest.fixture(scope="session")

@@ -313,6 +313,12 @@ def providers():
 populate_providers(providers)
 
 
+def _matches_inventory_token(token, index, record):
+    if token.isdecimal():
+        return int(token) == index
+    return token in (record.get("hostname"), record.get("name"))
+
+
 @guarded_command()
 @click.argument("hosts", type=str, nargs=-1)
 @click.option("-b", "--background", is_flag=True, help="Run checkin in the background")
@@ -326,23 +332,17 @@ def checkin(hosts, background, all_, sequential, filter):
     """
     if background:
         helpers.fork_broker()
-    inventory = helpers.load_inventory(filter=filter)
-    to_remove = []
-    unmatched = set(hosts)  # Track unmatched hosts
+    from broker.helpers.inventory import select_inventory
 
-    for num, host in enumerate(inventory):
-        # Check if this host matches any of our criteria
-        if (
-            all_
-            or str(num) in unmatched
-            or host.get("hostname") in unmatched
-            or host.get("name") in unmatched
-        ):
+    inventory = select_inventory(helpers.load_inventory(), filter=filter)
+    to_remove = []
+    unmatched = set(hosts)
+
+    for num, host in inventory:
+        matches = {token for token in unmatched if _matches_inventory_token(token, num, host)}
+        if all_ or matches:
             to_remove.append(Broker().reconstruct_host(host))
-            # Remove all possible match values for this host from unmatched
-            unmatched.discard(str(num))
-            unmatched.discard(host.get("hostname"))
-            unmatched.discard(host.get("name"))
+            unmatched.difference_update(matches)
 
     if unmatched:
         logger.warning(
@@ -356,58 +356,185 @@ def checkin(hosts, background, all_, sequential, filter):
         Broker(hosts=to_remove).checkin(sequential=sequential)
 
 
-@guarded_command()
-@click.option("--details", is_flag=True, help="Display all host details")
-@click.option("--list", "_list", is_flag=True, help="Display only hostnames and local ids")
-@click.option(
-    "--sync",
-    type=str,
-    help="Class-style name of a supported broker provider. (AnsibleTower)",
-)
-@click.option("--filter", type=str, help="Display only what matches the specified filter")
-def inventory(details, _list, sync, filter):
-    """Display a table of hosts in your local inventory.
+@cli.group(invoke_without_command=True)
+@click.option("--details", is_flag=True, help="Deprecated: use inventory view --details")
+@click.option("--list", "_list", is_flag=True, help="Deprecated: use inventory view --list")
+@click.option("--sync", help="Deprecated: use inventory sync PROVIDER")
+@click.option("--filter", help="Deprecated: use inventory view --filter EXPR")
+@click.pass_context
+def inventory(ctx, details, _list, sync, filter):
+    """View and locally edit inventory, or sync provider defaults/instances.
 
-    Inventory fields are configurable in Broker's settings file.
-
-    Run a sync for your providers to pull down your host information.
-
-    e.g. `broker inventory --sync AnsibleTower`
-
-    Note: Applying a filter will result in incorrect id's being displayed.
+    IDs are temporary positions in the full inventory. Legacy flags will be
+    removed in the next major release.
     """
-    if sync:
-        Broker.sync_inventory(provider=sync)
-    inventory = helpers.load_inventory(filter=filter)
-    helpers.emit({"inventory": inventory})
-    # details is handled differently than the normal and list views
-    if details:
-        humanized = [helpers.humanize_inventory_times(host) for host in inventory]
-        detailed = helpers.yaml_format(dict(enumerate(humanized)))
-        CONSOLE.print(Syntax(detailed, "yaml", background_color="default"))
+    explicit = any(
+        ctx.get_parameter_source(key).name == "COMMANDLINE"
+        for key in ("details", "_list", "sync", "filter")
+    )
+    if ctx.invoked_subcommand:
+        if explicit:
+            raise click.UsageError("Legacy inventory flags cannot be mixed with subcommands")
         return
+    if explicit:
+        replacement = f"inventory sync {sync}; " if sync else ""
+        replacement += "inventory view"
+        if details:
+            replacement += " --details"
+        elif _list:
+            replacement += " --list"
+        if filter is not None:
+            replacement += f" --filter {filter!r}"
+        click.echo(
+            f"Deprecated inventory flags (removed next major release); use: {replacement}", err=True
+        )
+    sync_error = None
+    if sync:
+        try:
+            Broker.sync_inventory(sync)
+        except exceptions.BrokerError as err:
+            if sync not in ("all", "ALL"):
+                raise
+            sync_error = err
+    ctx.invoke(
+        inventory_view,
+        hosts=None,
+        path=None,
+        details=details,
+        _list=_list and not details,
+        filter=filter,
+        raw=False,
+        no_syntax=False,
+        legacy_details=details,
+    )
+    if sync_error:
+        raise click.ClickException(str(sync_error))
 
-    inventory_fields = (
+
+@guarded_command(inventory, name="view")
+@click.argument("hosts", required=False)
+@click.argument("path", required=False)
+@click.option("--filter")
+@click.option("--list", "_list", is_flag=True)
+@click.option("--details", is_flag=True)
+@click.option("--raw", is_flag=True, help="Details with stored times and no highlighting")
+@click.option("--no-syntax", is_flag=True, help="Disable YAML highlighting only")
+def inventory_view(hosts, path, filter, _list, details, raw, no_syntax, legacy_details=False):
+    """View a table, or details for explicit HOSTS; PATH selects a field."""
+    from broker.helpers.inventory import inventory_document, select_inventory
+
+    if (path and (_list or details or raw)) or (_list and (details or raw)):
+        raise click.UsageError("Incompatible inventory view options")
+    if legacy_details:
+        records = helpers.load_inventory(filter=filter)
+        helpers.emit({"inventory": records})
+        document = {i: helpers.humanize_inventory_times(record) for i, record in enumerate(records)}
+        CONSOLE.print(Syntax(helpers.yaml_format(document), "yaml", background_color="default"))
+        return
+    details = details or (hosts is not None and not _list and not path)
+    selected = select_inventory(helpers.load_inventory(), hosts or "all", filter)
+    helpers.emit({"inventory": [record for _, record in selected]})
+    if not selected:
+        CONSOLE.print("No hosts found in inventory.")
+        return
+    if path or details or raw:
+        document = inventory_document(selected, path, raw=raw)
+        from io import StringIO
+
+        from ruamel.yaml import YAML
+
+        stream = StringIO()
+        YAML().dump(document, stream)
+        output = stream.getvalue()
+        CONSOLE.print(output, markup=False, highlight=False) if no_syntax or raw else CONSOLE.print(
+            Syntax(output, "yaml", background_color="default")
+        )
+        return
+    fields = (
         {"Host": settings.settings.inventory_list_vars}
         if _list
         else settings.settings.inventory_fields
     )
-    curated_host_info = [
-        helpers.inventory_fields_to_dict(
-            inventory_fields=inventory_fields,
-            host_dict=host,
-            provider_actions=PROVIDER_ACTIONS,
-        )
-        for host in inventory
+    rows = [
+        helpers.inventory_fields_to_dict(fields, record, provider_actions=PROVIDER_ACTIONS)
+        for _, record in selected
     ]
-    if not curated_host_info:
-        CONSOLE.print("No hosts found in inventory.")
-        return
-    table = helpers.dictlist_to_table(curated_host_info, "Host Inventory", _id=True)
+    table = helpers.dictlist_to_table(
+        rows, "Host Inventory", _id=True, row_ids=[i for i, _ in selected]
+    )
     if _list:
-        table.title = None
-        table.box = None
+        table.title = table.box = None
     CONSOLE.print(table)
+
+
+@guarded_command(inventory, name="set")
+@click.argument("hosts")
+@click.argument("path")
+@click.argument("value")
+@click.option("--filter")
+@click.option("--yaml", "typed", is_flag=True, help="Parse VALUE as one YAML value")
+def inventory_set(hosts, path, value, filter, typed):
+    """Set a local field; values are text unless --yaml is supplied."""
+    from ruamel.yaml import YAML
+
+    from broker.helpers.inventory import mutate_inventory
+
+    value = YAML().load(value) if typed else value
+    count = mutate_inventory(hosts, path, value, filter)
+    CONSOLE.print(f"Affected {count} host(s)." if count else "No hosts selected; nothing changed.")
+
+
+@guarded_command(inventory, name="unset")
+@click.argument("hosts")
+@click.argument("path")
+@click.option("--filter")
+def inventory_unset(hosts, path, filter):
+    """Remove an existing local mapping key."""
+    from broker.helpers.inventory import mutate_inventory
+
+    count = mutate_inventory(hosts, path, filter=filter, unset=True)
+    CONSOLE.print(f"Affected {count} host(s)." if count else "No hosts selected; nothing changed.")
+
+
+@guarded_command(inventory, name="edit")
+@click.argument("hosts")
+@click.argument("path", required=False)
+@click.option("--filter")
+def inventory_edit(hosts, path, filter):
+    """Interactively edit local records or one existing field."""
+    from broker.helpers.inventory import edit_inventory
+
+    count = edit_inventory(hosts, path, filter)
+    CONSOLE.print(f"Affected {count} host(s)." if count else "Nothing changed.")
+
+
+@guarded_command(inventory, name="sync")
+@click.argument("provider")
+def inventory_sync(provider, render=True):
+    """Sync PROVIDER[:argument][::instance] or all/ALL configured defaults.
+
+    Successful syncs persist even if another provider fails.
+    """
+    sync_error = None
+    try:
+        Broker.sync_inventory(provider)
+    except exceptions.BrokerError as err:
+        if provider not in ("all", "ALL"):
+            raise
+        sync_error = err
+    if render:
+        click.get_current_context().invoke(
+            inventory_view,
+            hosts=None,
+            path=None,
+            filter=None,
+            _list=False,
+            details=False,
+            raw=False,
+            no_syntax=False,
+        )
+    if sync_error:
+        raise sync_error
 
 
 @guarded_command()
@@ -433,10 +560,12 @@ def extend(hosts, background, all_, sequential, filter, **kwargs):
     broker_args = helpers.clean_dict(kwargs)
     if background:
         helpers.fork_broker()
-    inventory = helpers.load_inventory(filter=filter)
+    from broker.helpers.inventory import select_inventory
+
+    inventory = select_inventory(helpers.load_inventory(), filter=filter)
     to_extend = []
-    for num, host in enumerate(inventory):
-        if str(num) in hosts or host["hostname"] in hosts or host.get("name") in hosts or all_:
+    for num, host in inventory:
+        if all_ or any(_matches_inventory_token(token, num, host) for token in hosts):
             to_extend.append(Broker().reconstruct_host(host))
     Broker(hosts=to_extend, **broker_args).extend(sequential=sequential)
 
