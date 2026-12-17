@@ -94,6 +94,9 @@ ENV/
 # pytest
 .pytest_cache/
 
+# agents
+.pi/
+
 # project
 *settings.yaml
 inventory.yaml

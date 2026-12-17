@@ -63,28 +63,42 @@ broker checkout --nick rhel9 --extra tests/data/args_file.yaml
 ```
 
 ### Inventory management
+Local inventory supports `view [HOSTS] [PATH]`, `set HOSTS PATH VALUE [--yaml]`,
+`unset HOSTS PATH`, and interactive `edit HOSTS [PATH]`. IDs are temporary full-inventory
+positions, preserved after filtering; selectors resolve before filters. Field views
+use an unwrapped record/value for one selected host, or original `Host<ID>`
+labels for multiple hosts. Explicit HOSTS (including `all`) default to details;
+bare/filter-only views stay tables and `--list` overrides details. `--raw` preserves
+stored times and disables highlighting; `--no-syntax` only disables highlighting. Edits are local only; identity/reconstruction edits can break
+lifecycle actions. Local edits retain YAML null; sync uses recursive incoming precedence
+with existing null-ignore semantics and may overwrite local fields. Editor conflicts
+abort the save and report a retained private file for manual recovery. Sync targets only
+the resolved default or explicitly named instance; an empty full response removes its
+known records. An explicit provider argument makes sync additive. Legacy group flags
+are deprecated until the next major release.
+
 ```bash
 broker inventory                                      # list local inventory
-broker inventory --details                            # full host details for filtering
-broker inventory --list                               # compact hostnames-only
-broker inventory --sync AnsibleTower                 # sync from AnsibleTower
-broker inventory --sync Container                    # sync all container instances
-broker inventory --sync Container::remote-docker     # sync one instance
+broker inventory view --details                            # full host details for filtering
+broker inventory view --list                               # compact hostnames-only
+broker inventory sync AnsibleTower                 # sync from AnsibleTower
+broker inventory sync Container                    # sync the default container instance
+broker inventory sync Container::remote-docker     # sync one instance
 ```
 
 ### Filtering inventory
 ```bash
 # Shell-safe: always wrap filter expressions in single quotes
 # the @inv object has the inventory host's nested structure loaded as attributes
-broker inventory --filter '"test" in @inv.hostname'
-broker inventory --filter '@inv._broker_args.deploy_rhel_version == "9.4"'
-broker inventory --filter '@inv._broker_args.template.startswith("deploy-sat")'
+broker inventory view --filter '"test" in @inv.hostname'
+broker inventory view --filter '@inv._broker_args.deploy_rhel_version == "9.4"'
+broker inventory view --filter '@inv._broker_args.template.startswith("deploy-sat")'
 # the @inv object can also be treated like a python list
-broker inventory --filter '@inv[-1]'         # last entry
-broker inventory --filter '@inv[3:7]'        # slice
+broker inventory view --filter '@inv[-1]'         # last entry
+broker inventory view --filter '@inv[3:7]'        # slice
 
 # Chain filters with |
-broker inventory --filter '"rhel" in @inv.hostname | @inv._broker_provider == "AnsibleTower"'
+broker inventory view --filter '"rhel" in @inv.hostname | @inv._broker_provider == "AnsibleTower"'
 ```
 
 ### Checkin patterns
@@ -296,3 +310,9 @@ broker scenarios validate this-scenario          # check schema first
 broker scenarios execute this-scenario
 broker scenarios execute this-scenario --RHEL_VERSION 8.10  # override scenario-level variables
 ```
+
+Sync `all` or `ALL` attempts every configured provider sequentially in registry order,
+using only its resolved default instance (not every named instance). Arguments and
+instance suffixes are not allowed on these aliases. Failures do not roll back successful
+syncs: all providers are attempted, the final inventory is displayed once, and any
+failure produces a nonzero exit. No configured providers is a successful no-op.

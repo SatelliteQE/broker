@@ -56,20 +56,27 @@ Broker allows you to define configurable nicknames for checking out vms. Just ad
 broker checkout --nick rhel7
 ```
 
-**Listing your VMs and containers**
+**Managing your local inventory**
 
-Broker maintains a local inventory of the VMs and containers you've checked out. You can see these with the ```inventory``` command.
+Use `broker inventory` to list checked-out VMs and containers. Use `view` for
+record details and `set`, `unset`, or `edit` to change local records without
+changing resources on the provider.
+
+```bash
+broker inventory view
+broker inventory view 0
+broker inventory view 0,2 hostname --no-syntax
+broker inventory view all --filter '@inv[-1]' --raw
+broker inventory set 0 notes.owner pablo 
+broker inventory set all notes.enabled false --yaml
+broker inventory unset 0 notes.owner
+broker inventory edit 0                 # complete record
+broker inventory edit all notes         # existing field on every selected host
 ```
-broker inventory
-```
-To sync your inventory from a supported provider, use the `--sync` option.
-```
-broker inventory --sync AnsibleTower
-```
-To sync an inventory for a specific instance, use the following syntax with --sync.
-```
-broker inventory --sync Container::<instance name>
-```
+
+A full sync removes local records missing from the targeted provider instance
+and can overwrite local edits to fields returned by the provider. Run
+`broker inventory --help` for available commands; legacy inventory flags are deprecated.
 
 **Extending your VM lease time**
 

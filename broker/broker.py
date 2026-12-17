@@ -246,7 +246,9 @@ class Broker:
                     errors.append(f"{_host.hostname or _host.name}: {message}")
                 else:
                     self._hosts = [h for h in self._hosts if h.to_dict() != _host.to_dict()]
-                    checked_in.append(_host.name or _host.hostname)
+                    checked_in.append(
+                        getattr(_host, "_inventory_identity", None) or _host.to_dict()
+                    )
                     logger.debug(f"Completed checkin process for {_host.hostname or _host.name}")
         if checked_in:
             helpers.update_inventory(remove=checked_in)
@@ -298,22 +300,39 @@ class Broker:
     def sync_inventory(provider, broker_settings=None):
         """Acquire a list of hosts from a provider and update our inventory."""
         _settings = broker_settings or clone_global_settings()
-        additional_arg, instance = None, {}
-        if "::" in provider:
-            provider, instance = provider.split("::")
-        if ":" in provider:
-            provider, additional_arg = provider.split(":")
-        logger.info(f"Pulling remote inventory from {f'{instance} ' if instance else ''}{provider}")
-        if instance:
-            instance = {provider: instance}
-        prov_inventory = PROVIDERS[provider](broker_settings=_settings, **instance).get_inventory(
-            additional_arg
+        from broker.helpers.inventory import reconcile_inventory
+
+        if provider.split(":")[0] in ("all", "ALL"):
+            if provider not in ("all", "ALL"):
+                raise ValueError("Sync all/ALL must stand alone, without arguments or instances")
+            failures = []
+            configured = [name for name, cls in PROVIDERS.items() if _settings.get(cls.__name__)]
+            if not configured:
+                logger.info("No configured providers to sync")
+            for name in configured:
+                try:
+                    Broker.sync_inventory(name, broker_settings=_settings)
+                except Exception as err:  # noqa: BLE001, PERF203 -- continue independent provider syncs
+                    logger.error("Inventory sync failed for %s: %s", name, err)
+                    failures.append(f"{name}: {err}")
+            if failures:
+                raise exceptions.BrokerError("Inventory sync failures: " + "; ".join(failures))
+            return
+        target, separator, instance = provider.partition("::")
+        provider, argument_separator, argument = target.partition(":")
+        instances = _settings.get(provider, {}).get("instances", {})
+        if separator and (not instance or instance not in instances):
+            raise ValueError(f"Unknown {provider} instance: {instance}")
+        kwargs = {provider: instance} if separator else {}
+        remote = PROVIDERS[provider](broker_settings=_settings, **kwargs)
+        incoming = remote.get_inventory(argument) if argument_separator else remote.get_inventory()
+        reconcile_inventory(
+            incoming,
+            provider,
+            remote.instance,
+            named_instances=bool(instances),
+            additive=bool(argument_separator),
         )
-        curr_inventory = [
-            hostname if (hostname := host.get("hostname")) else host.get("name")
-            for host in helpers.load_inventory(filter=f'@inv._broker_provider == "{provider}"')
-        ]
-        helpers.update_inventory(add=prov_inventory, remove=curr_inventory)
 
     def reconstruct_host(self, host_export_data):
         """Reconstruct a host from export data."""
@@ -324,12 +343,17 @@ class Broker:
                 f"No provider found with name {host_export_data.get('_broker_provider')}"
             )
             return
+        identity = {
+            key: host_export_data.get(key)
+            for key in ("hostname", "name", "_broker_provider", "_broker_provider_instance")
+        }
         if provider_instance := host_export_data.get("_broker_provider_instance"):
             host_export_data[provider.__name__] = provider_instance
         provider_inst = provider(broker_settings=self._settings, **host_export_data)
         host = provider_inst.construct_host(
             provider_params=None, host_classes=self.host_classes, **host_export_data
         )
+        host._inventory_identity = identity
         return host
 
     def from_inventory(self, filter=None):

@@ -66,6 +66,14 @@ class MockStub(UserDict):
 def eval_filter(filter_list, raw_filter, filter_key="inv"):
     """Run each filter through an eval to get the results."""
     filter_list = [MockStub(item) if isinstance(item, dict) else item for item in filter_list]
+    return [
+        dict(item) if isinstance(item, MockStub) else item
+        for item in _execute_filter(filter_list, raw_filter, filter_key)
+    ]
+
+
+def _execute_filter(filter_list, raw_filter, filter_key="inv"):
+    """Evaluate filters without discarding object identity."""
     for raw_f in raw_filter.split("|"):
         if f"@{filter_key}[" in raw_f:
             # perform a list filter on the inventory
@@ -83,7 +91,7 @@ def eval_filter(filter_list, raw_filter, filter_key="inv"):
                     filter_list,
                 )
             )
-    return [dict(item) if isinstance(item, MockStub) else item for item in filter_list]
+    return filter_list
 
 
 class Result:

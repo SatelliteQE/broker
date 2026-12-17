@@ -61,12 +61,26 @@ broker checkin -b --all                      # background mode
 ```
 
 ### Inventory
+Local inventory supports `view [HOSTS] [PATH]`, `set HOSTS PATH VALUE [--yaml]`,
+`unset HOSTS PATH`, and interactive `edit HOSTS [PATH]`. IDs are temporary full-inventory
+positions, preserved after filtering; selectors resolve before filters. Field views
+use an unwrapped record/value for one selected host, or original `Host<ID>`
+labels for multiple hosts. Explicit HOSTS (including `all`) default to details;
+bare/filter-only views stay tables and `--list` overrides details. `--raw` preserves
+stored times and disables highlighting; `--no-syntax` only disables highlighting. Edits are local only; identity/reconstruction edits can break
+lifecycle actions. Local edits retain YAML null; sync uses recursive incoming precedence
+with existing null-ignore semantics and may overwrite local fields. Editor conflicts
+abort the save and report a retained private file for manual recovery. Sync targets only
+the resolved default or explicitly named instance; an empty full response removes its
+known records. An explicit provider argument makes sync additive. Legacy group flags
+are deprecated until the next major release.
+
 ```bash
 broker inventory                                 # list local inventory
-broker inventory --details                       # full host details (useful for filters)
-broker inventory --list                          # compact hostnames-only view
-broker inventory --sync AnsibleTower             # sync from provider
-broker inventory --sync Container::remote-docker # sync specific instance
+broker inventory view --details                       # full host details (useful for filters)
+broker inventory view --list                          # compact hostnames-only view
+broker inventory sync AnsibleTower             # sync from provider
+broker inventory sync Container::remote-docker # sync specific instance
 ```
 
 ### Extend (lease time)
@@ -167,7 +181,7 @@ See [references/workflows.md](./references/workflows.md) for complete CLI patter
 - Local inventory ID (integer from `broker inventory`) — fastest
 - Hostname — works when you know the FQDN
 - `--all` with optional `--filter` — for bulk operations; always confirm scope first
-- Use `broker inventory --details` to discover filterable fields
+- Use `broker inventory view --details` to discover filterable fields
 
 **Does the user need a non-default provider instance?**
 Pass a flag matching the provider class name exactly (case-sensitive): `--AnsibleTower testing`
@@ -197,7 +211,7 @@ Always include a `checkin` step or an `on_error` recovery block so hosts are rel
 4. CLI args always override `--args-file` values.
 5. Wrap filter expressions in single quotes to prevent shell expansion: `'@inv.hostname == "host.example.com"'`
 6. `checkin` is irreversible for containers — they are fully deleted, not just stopped.
-7. Inventory filters can only reference fields present in the local `inventory.yaml` (`broker inventory --details` shows available fields).
+7. Inventory filters can only reference fields present in the local `inventory.yaml` (`broker inventory view --details` shows available fields).
 8. Environment variables override instance-level config by default (unless the instance enables `override_envars: True`).
 9. In scenarios, forgetting a `checkin` step (or `on_error` recovery) can leave hosts running indefinitely.
 10. `broker scenarios execute` is the correct subcommand — `broker scenarios run` does not exist.
@@ -211,3 +225,9 @@ Structure answers as:
 4. **Risk checkpoint** — explicit confirmation step for checkout, checkin, or bulk operations.
 5. **Execution result** — when run, show stdout/stderr and call out warnings.
 6. **Final state** — confirm what Broker now manages or has released.
+
+Sync `all` or `ALL` attempts every configured provider sequentially in registry order,
+using only its resolved default instance (not every named instance). Arguments and
+instance suffixes are not allowed on these aliases. Failures do not roll back successful
+syncs: all providers are attempted, the final inventory is displayed once, and any
+failure produces a nonzero exit. No configured providers is a successful no-op.

@@ -964,8 +964,13 @@ class AnsibleTower(Provider):
 
         hosts = []
         for inv in invs:
-            inv_hosts = inv.get_related("hosts", page_size=200).results
-            hosts.extend(inv_hosts)
+            page_number = 1
+            while True:
+                host_page = inv.get_related("hosts", page_size=200, page=page_number)
+                hosts.extend(host_page.results)
+                if not getattr(host_page, "next", None):
+                    break
+                page_number += 1
         compiled_host_info = [
             self._compile_host_info(host)
             for host in track(hosts, description="Compiling host information")

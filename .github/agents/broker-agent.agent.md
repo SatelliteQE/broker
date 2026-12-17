@@ -57,27 +57,41 @@ broker checkout --nick rhel7 --extra tests/data/args_file.yaml
 
 ### Inventory
 
-Broker keeps a local inventory of checked-out systems. To get all details about a host, use the `--details` flag, this is useful when constructing host filters.
+Broker keeps a local inventory of checked-out systems. To get all details about a host, use `inventory view --details`, this is useful when constructing host filters.
+
+Local inventory supports `view [HOSTS] [PATH]`, `set HOSTS PATH VALUE [--yaml]`,
+`unset HOSTS PATH`, and interactive `edit HOSTS [PATH]`. IDs are temporary full-inventory
+positions, preserved after filtering; selectors resolve before filters. Field views
+use an unwrapped record/value for one selected host, or original `Host<ID>`
+labels for multiple hosts. Explicit HOSTS (including `all`) default to details;
+bare/filter-only views stay tables and `--list` overrides details. `--raw` preserves
+stored times and disables highlighting; `--no-syntax` only disables highlighting. Edits are local only; identity/reconstruction edits can break
+lifecycle actions. Local edits retain YAML null; sync uses recursive incoming precedence
+with existing null-ignore semantics and may overwrite local fields. Editor conflicts
+abort the save and report a retained private file for manual recovery. Sync targets only
+the resolved default or explicitly named instance; an empty full response removes its
+known records. An explicit provider argument makes sync additive. Legacy group flags
+are deprecated until the next major release.
 
 ```bash
 broker inventory
 # details view
-broker inventory --details
+broker inventory view --details
 ```
 
 Use `--list` for a compact hostnames-only view:
 
 ```bash
-broker inventory --list
+broker inventory view --list
 ```
 
 Inventory sync patterns:
 
 ```bash
-broker inventory --sync AnsibleTower
-broker inventory --sync Container::<instance name>
+broker inventory sync AnsibleTower
+broker inventory sync Container::<instance name>
 # combined user + instance
-broker inventory --sync Container:<username>::<instance name>
+broker inventory sync Container:<username>::<instance name>
 ```
 
 ### Extend
@@ -299,10 +313,10 @@ Broker replaces those markers with the relevant list at runtime.
 Examples:
 
 ```bash
-broker inventory --filter '"test" in @inv.hostname'
-broker inventory --filter '@inv[-1]'
-broker inventory --filter '@inv[3:7]'
-broker inventory --filter '@inv._broker_args.template.startswith("deploy-sat")'
+broker inventory view --filter '"test" in @inv.hostname'
+broker inventory view --filter '@inv[-1]'
+broker inventory view --filter '@inv[3:7]'
+broker inventory view --filter '@inv._broker_args.template.startswith("deploy-sat")'
 broker checkin --all --filter '"test" in @inv.name | @inv._broker_args.provider != "RHV"'
 ```
 
@@ -481,3 +495,9 @@ When helping a user, structure your response as:
 4. **Risk checkpoint**: explicit confirmation for checkout, checkin, or bulk changes.
 5. **Execution result**: when run, show stdout and stderr and call out warnings or errors.
 6. **Final state**: confirm what Broker now manages or released.
+
+Sync `all` or `ALL` attempts every configured provider sequentially in registry order,
+using only its resolved default instance (not every named instance). Arguments and
+instance suffixes are not allowed on these aliases. Failures do not roll back successful
+syncs: all providers are attempted, the final inventory is displayed once, and any
+failure produces a nonzero exit. No configured providers is a successful no-op.
