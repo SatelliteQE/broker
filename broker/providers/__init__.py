@@ -39,6 +39,7 @@ from pathlib import Path
 import dynaconf
 
 from broker import exceptions
+from broker.logging import redacting_filter
 from broker.settings import clone_global_settings
 
 logger = logging.getLogger(__name__)
@@ -117,9 +118,12 @@ class Provider(metaclass=ProviderMeta):
             # Add provider validators to custom settings
             if validators := getattr(self.__class__, "_validators", None):
                 self._settings.validators.extend(validators)
-            logger.debug(
-                f"{cls_name} provider using custom settings object: {broker_settings.to_dict()}"
-            )
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug(
+                    "%s provider using custom settings object: %s",
+                    cls_name,
+                    redacting_filter.redact_sensitive(broker_settings.to_dict()),
+                )
         else:
             self._settings = clone_global_settings()
             logger.debug(f"{cls_name} provider using global settings")
